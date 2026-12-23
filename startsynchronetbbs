@@ -37,23 +37,44 @@ sub IsRunning
 		return("nope");
 	}
 	# PID file found, checking for process
-	open(my $fh, '<:encoding(UTF-8)', $PidFile);
-	if ($fh eq "")
+	my $fh;
+	if (! open($fh, '<', $PidFile))
 	{
-		print "Could not open file '$PidFile' for reading $!";
+		print "Could not open file '$PidFile' for reading: $!\n";
 		return("nope");
 	}
-	my $CurLine = 0;
-	while (my $row = <$fh>)
-	{
-		chomp $row;
-		print "Read pid file '$row'\n";
-		$CurLine = $row;
-	}
+	my $pid = <$fh>;
 	close($fh);
-	if (kill(0, $CurLine) != 1)
+	$pid = "" if (! defined($pid));
+	$pid =~ s/^\s+|\s+$//g;
+	print "Read pid file '$pid'\n";
+
+	# Must be a real PID. An empty file would otherwise become PID 0, and
+	# kill(0, 0) tests our own process group, which always succeeds.
+	if ($pid !~ /^[1-9][0-9]*$/)
 	{
-		return "nope";
+		print "PID file does not contain a valid PID\n";
+		return("nope");
+	}
+
+	# The PID may be stale and now belong to some other program, so check
+	# that the process is really sbbs. (Empty for zombies, so they fail too.)
+	my $cmdfh;
+	if (! open($cmdfh, '<', "/proc/$pid/cmdline"))
+	{
+		print "No process with PID $pid\n";
+		return("nope");
+	}
+	my $cmdline = <$cmdfh>;
+	close($cmdfh);
+	$cmdline = "" if (! defined($cmdline));
+	my ($prog) = split(/\0/, $cmdline);
+	$prog = "" if (! defined($prog));
+	$prog =~ s{^.*/}{};
+	if ($prog ne "sbbs")
+	{
+		print "Stale PID file: PID $pid is '$prog', not sbbs\n";
+		return("nope");
 	}
 	return "sbbs";
 }
@@ -93,7 +114,7 @@ while (-1)
 			my $TIME="SBBS Down, Restarting: $datestring";
 			open(OUTF, ">>$SBBSDIR/SBBSScreen.log") || die "Unable to open $SBBSDIR/SBBSScreen.log for appending";
 			print (OUTF "$TIME\n");
-			close($OUTF);
+			close(OUTF);
 			chdir $SBBSDIR;
 			print "Starting screen process\n";
 			system("$SCREENCMD -fa -S SBBS -d -U -m sbbs");
